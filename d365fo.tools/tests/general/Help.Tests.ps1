@@ -45,10 +45,14 @@ Param (
 	$ExceptionsFile = "$PSScriptRoot\Help.Exceptions.ps1"
 )
 if ($SkipTest) { return }
-. $ExceptionsFile
+BeforeDiscovery {
+    . $ExceptionsFile
 
-$includedNames = (Get-ChildItem $CommandPath -Recurse -File | Where-Object Name -like "*.ps1").BaseName
-$commands = Get-Command -Module (Get-Module $ModuleName) -CommandType Cmdlet, Function, Workflow | Where-Object Name -in $includedNames
+    $includedNames = (Get-ChildItem $CommandPath -Recurse -File | Where-Object Name -like "*.ps1").BaseName
+    # Workflow is not a value of CommandTypes on PowerShell 7 and this module exports none, so
+    # asking for it stops the whole file from loading there with a parameter binding error.
+    $commands = Get-Command -Module (Get-Module $ModuleName) -CommandType Cmdlet, Function | Where-Object Name -in $includedNames
+}
 
 ## When testing help, remember that help is cached at the beginning of each session.
 ## To test, restart session.
@@ -69,8 +73,8 @@ foreach ($command in $commands) {
         $testhelpall += 1
         if ($Help.Synopsis -like '*`[`<CommonParameters`>`]*') {
             # If help is not found, synopsis in auto-generated help is the syntax diagram
-            It "should not be auto-generated" {
-                $Help.Synopsis | Should -Not -BeLike '*`[`<CommonParameters`>`]*'
+            It "should not be auto-generated" -ForEach @(@{ Synopsis = $Help.Synopsis }) {
+                $Synopsis | Should -Not -BeLike '*`[`<CommonParameters`>`]*'
             }
             $testhelperrors += 1
         }
@@ -78,8 +82,8 @@ foreach ($command in $commands) {
         $testhelpall += 1
         if ([String]::IsNullOrEmpty($Help.Description.Text)) {
             # Should be a description for every function
-            It "gets description for $commandName" {
-                $Help.Description | Should -Not -BeNullOrEmpty
+            It "gets description for $commandName" -ForEach @(@{ Description = $Help.Description }) {
+                $Description | Should -Not -BeNullOrEmpty
             }
             $testhelperrors += 1
         }
@@ -87,8 +91,8 @@ foreach ($command in $commands) {
         $testhelpall += 1
         if ([String]::IsNullOrEmpty(($Help.Examples.Example | Select-Object -First 1).Code)) {
             # Should be at least one example
-            It "gets example code from $commandName" {
-                ($Help.Examples.Example | Select-Object -First 1).Code | Should -Not -BeNullOrEmpty
+            It "gets example code from $commandName" -ForEach @(@{ Code = ($Help.Examples.Example | Select-Object -First 1).Code }) {
+                $Code | Should -Not -BeNullOrEmpty
             }
             $testhelperrors += 1
         }
@@ -96,15 +100,15 @@ foreach ($command in $commands) {
         $testhelpall += 1
         if ([String]::IsNullOrEmpty(($Help.Examples.Example.Remarks | Select-Object -First 1).Text)) {
             # Should be at least one example description
-            It "gets example help from $commandName" {
-                ($Help.Examples.Example.Remarks | Select-Object -First 1).Text | Should -Not -BeNullOrEmpty
+            It "gets example help from $commandName" -ForEach @(@{ Remarks = ($Help.Examples.Example.Remarks | Select-Object -First 1).Text }) {
+                $Remarks | Should -Not -BeNullOrEmpty
             }
             $testhelperrors += 1
         }
         
         if ($testhelperrors -eq 0) {
-            It "Ran silently $testhelpall tests" {
-                $testhelperrors | Should -be 0
+            It "Ran silently $testhelpall tests" -ForEach @(@{ ErrorCount = $testhelperrors }) {
+                $ErrorCount | Should -be 0
             }
         }
         
@@ -112,8 +116,11 @@ foreach ($command in $commands) {
         $testparamserrors = 0
         Context "Test parameter help for $commandName" {
             
+            # ProgressAction is a common parameter from PowerShell 7.4 on. It is not in the
+            # module's comment help, and on PowerShell 7 it is on every command, so without it in
+            # this list the file reports two failures for each of the 221 commands.
             $Common = 'Debug', 'ErrorAction', 'ErrorVariable', 'InformationAction', 'InformationVariable', 'OutBuffer', 'OutVariable',
-            'PipelineVariable', 'Verbose', 'WarningAction', 'WarningVariable'
+            'PipelineVariable', 'ProgressAction', 'Verbose', 'WarningAction', 'WarningVariable'
             
             $parameters = $command.ParameterSets.Parameters | Sort-Object -Property Name -Unique | Where-Object Name -notin $common
             $parameterNames = $parameters.Name
@@ -125,8 +132,8 @@ foreach ($command in $commands) {
                 $testparamsall += 1
                 if ([String]::IsNullOrEmpty($parameterHelp.Description.Text)) {
                     # Should be a description for every parameter
-                    It "gets help for parameter: $parameterName : in $commandName" {
-                        $parameterHelp.Description.Text | Should -Not -BeNullOrEmpty
+                    It "gets help for parameter: $parameterName : in $commandName" -ForEach @(@{ DescriptionText = $parameterHelp.Description.Text }) {
+                        $DescriptionText | Should -Not -BeNullOrEmpty
                     }
                     $testparamserrors += 1
                 }
@@ -151,8 +158,8 @@ foreach ($command in $commands) {
                     $names = $parameter.ParameterType::GetNames($parameter.ParameterType)
                     if ($parameterHelp.parameterValueGroup.parameterValue -ne $names) {
                         # Parameter type in Help should match code
-                        It "help for $commandName has correct parameter type for $parameterName" {
-                            $parameterHelp.parameterValueGroup.parameterValue | Should -be $names
+                        It "help for $commandName has correct parameter type for $parameterName" -ForEach @(@{ HelpValues = $parameterHelp.parameterValueGroup.parameterValue; Names = $names }) {
+                            $HelpValues | Should -be $Names
                         }
                         $testparamserrors += 1
                     }
@@ -162,8 +169,8 @@ foreach ($command in $commands) {
                     $names = [Enum]::GetNames($parameter.ParameterType.DeclaredMembers[0].ReturnType)
                     if ($parameterHelp.parameterValueGroup.parameterValue -ne $names) {
                         # Parameter type in Help should match code
-                        It "help for $commandName has correct parameter type for $parameterName" {
-                            $parameterHelp.parameterValueGroup.parameterValue | Should -be $names
+                        It "help for $commandName has correct parameter type for $parameterName" -ForEach @(@{ HelpValues = $parameterHelp.parameterValueGroup.parameterValue; Names = $names }) {
+                            $HelpValues | Should -be $Names
                         }
                         $testparamserrors += 1
                     }
@@ -173,8 +180,8 @@ foreach ($command in $commands) {
                     $helpType = if ($parameterHelp.parameterValue) { $parameterHelp.parameterValue.Trim() }
                     if ($helpType -ne $codeType) {
                         # Parameter type in Help should match code
-                        It "help for $commandName has correct parameter type for $parameterName" {
-                            $helpType | Should -be $codeType
+                        It "help for $commandName has correct parameter type for $parameterName" -ForEach @(@{ HelpType = $helpType; CodeType = $codeType }) {
+                            $HelpType | Should -be $CodeType
                         }
                         $testparamserrors += 1
                     }
@@ -184,15 +191,15 @@ foreach ($command in $commands) {
                 $testparamsall += 1
                 if ($helpParm -notin $parameterNames) {
                     # Shouldn't find extra parameters in help.
-                    It "finds help parameter in code: $helpParm" {
-                        $helpParm -in $parameterNames | Should -Be $true
+                    It "finds help parameter in code: $helpParm" -ForEach @(@{ HelpParm = $helpParm; ParameterNames = $parameterNames }) {
+                        $HelpParm -in $ParameterNames | Should -Be $true
                     }
                     $testparamserrors += 1
                 }
             }
             if ($testparamserrors -eq 0) {
-                It "Ran silently $testparamsall tests" {
-                    $testparamserrors | Should -be 0
+                It "Ran silently $testparamsall tests" -ForEach @(@{ ErrorCount = $testparamserrors }) {
+                    $ErrorCount | Should -be 0
                 }
             }
         }
