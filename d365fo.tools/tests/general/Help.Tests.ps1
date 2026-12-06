@@ -36,15 +36,23 @@ Param (
 	$SkipTest,
 	
 	[string[]]
-	$CommandPath = @("$PSScriptRoot\..\..\functions", "$PSScriptRoot\..\..\internal\functions"),
+	$CommandPath,
 	
 	[string]
 	$ModuleName = "d365fo.tools",
 	
 	[string]
-	$ExceptionsFile = "$PSScriptRoot\Help.Exceptions.ps1"
+	$ExceptionsFile
 )
 if ($SkipTest) { return }
+
+# Pester 5+ dot-sources the test file into a scope inside its own module instead of calling it, and
+# on Windows PowerShell a parameter default is evaluated before the file's own $PSScriptRoot is in
+# effect, so a default built from $PSScriptRoot resolves against the Pester module folder there.
+# Filling the paths in here, at the top level of the file, gives the same values on both editions.
+if (-not $CommandPath) { $CommandPath = @("$PSScriptRoot\..\..\functions", "$PSScriptRoot\..\..\internal\functions") }
+if (-not $ExceptionsFile) { $ExceptionsFile = "$PSScriptRoot\Help.Exceptions.ps1" }
+
 BeforeDiscovery {
     . $ExceptionsFile
 
