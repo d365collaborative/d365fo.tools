@@ -9,10 +9,11 @@ Param (
 
 if ($SkipTest) { return }
 
-# Pester 5+ dot-sources the test file into a scope inside its own module instead of calling it, and
-# on Windows PowerShell a parameter default is evaluated before the file's own $PSScriptRoot is in
-# effect, so a default built from $PSScriptRoot resolves against the Pester module folder there.
-# Filling the paths in here, at the top level of the file, gives the same values on both editions.
+# A test file declared with [CmdletBinding()] has its parameter defaults evaluated in the scope that
+# dot-sources it. Pester 4 called the test file, Pester 5 and 6 dot-source it into a scope inside the
+# Pester module, so on Windows PowerShell a default built from $PSScriptRoot resolves against the
+# Pester module folder. Filling the paths in here, at the top level of the file, gives the same
+# values on both editions. Reported as pester/Pester#3130.
 if (-not $CommandPath) { $CommandPath = @("$PSScriptRoot\..\..\functions", "$PSScriptRoot\..\..\internal\functions") }
 
 BeforeDiscovery {
