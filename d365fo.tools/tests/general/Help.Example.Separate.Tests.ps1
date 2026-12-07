@@ -1,42 +1,71 @@
 # Handles testing of help examples that require a more customized approach.
 
-$commands = @(
-    'Get-D365LcsApiToken' # Cannot be mocked due to custom attribute.
-)
-
-function Initialize-SeparateExampleMocks {
-    param(
-        [string] $CommandName
+BeforeDiscovery {
+    $commands = @(
+        'Get-D365LcsApiToken' # Cannot be mocked due to custom attribute.
     )
 
-    switch ($CommandName) {
-        'Get-D365LcsApiToken' {
-            InModuleScope d365fo.tools {
-                $Script:LcsApiClientId = 'default-client-id'
-                $Script:LcsApiLcsApiUri = 'https://lcsapi.lcs.dynamics.com'
-                $Script:AADOAuthEndpoint = 'https://login.microsoftonline.com/common/oauth2/token'
-            }
+    # Pester 5+ reads this file twice, once to find out which tests exist and once to run them, and
+    # a test body sees nothing the discovery pass assigned. The examples decide which tests exist,
+    # so they are read here and the command name and the example text travel as data.
+    $commandCases = foreach ($commandName in $commands) {
+        $examples = Get-Help $commandName -Examples
 
-            Mock Invoke-TimeSignal -ModuleName d365fo.tools {}
-            Mock Invoke-PasswordGrant -ModuleName d365fo.tools { $true }
+        # @() on purpose: a null pipeline input runs ForEach-Object once, which is what the original
+        # did for a command with no examples, while a foreach statement over $null runs zero times.
+        $cases = foreach ($rawExample in @($examples.Examples.Example)) {
+            $example = $rawExample.Code -replace "`n.*" -replace "PS C:\\>"
+
+            if ( ($example -like "*|*" ) -or (-not ($example -match $commandName)) -or ($example -like "*).*")) {
+                @{ CommandName = "$commandName"; Example = $example; VarAssignment = ''; Skipped = $true }
+            } elseif ($example -match '(?<=^(([^"|^'']\*(?<!\\)"[^"|^'']\*(?<!\\)"[^"|^'']\*)\*|[^"|^'']*))=') {
+                @{ CommandName = "$commandName"; Example = $example; VarAssignment = ($example -split "=")[0]; Skipped = $false }
+            } else {
+                @{ CommandName = "$commandName"; Example = $example; VarAssignment = ''; Skipped = $false }
+            }
         }
-        default {
-            throw "No separate example test configuration exists for command '$CommandName'."
-        }
+
+        @{ CommandName = "$commandName"; Cases = @($cases) }
     }
 }
 
-function Assert-SeparateExampleMocks {
-    param(
-        [string] $CommandName
-    )
+BeforeAll {
+    # These were defined at file level, which only runs during discovery in Pester 5+, so the test
+    # bodies that call them got "The term 'Initialize-SeparateExampleMocks' is not recognized".
+    function Initialize-SeparateExampleMocks {
+        param(
+            [string] $CommandName
+        )
 
-    switch ($CommandName) {
-        'Get-D365LcsApiToken' {
-            Assert-MockCalled Invoke-PasswordGrant -ModuleName d365fo.tools -Times 1
+        switch ($CommandName) {
+            'Get-D365LcsApiToken' {
+                InModuleScope d365fo.tools {
+                    $Script:LcsApiClientId = 'default-client-id'
+                    $Script:LcsApiLcsApiUri = 'https://lcsapi.lcs.dynamics.com'
+                    $Script:AADOAuthEndpoint = 'https://login.microsoftonline.com/common/oauth2/token'
+                }
+
+                Mock Invoke-TimeSignal -ModuleName d365fo.tools {}
+                Mock Invoke-PasswordGrant -ModuleName d365fo.tools { $true }
+            }
+            default {
+                throw "No separate example test configuration exists for command '$CommandName'."
+            }
         }
-        default {
-            throw "No separate example assertion exists for command '$CommandName'."
+    }
+
+    function Assert-SeparateExampleMocks {
+        param(
+            [string] $CommandName
+        )
+
+        switch ($CommandName) {
+            'Get-D365LcsApiToken' {
+                Should -Invoke Invoke-PasswordGrant -ModuleName d365fo.tools -Times 1
+            }
+            default {
+                throw "No separate example assertion exists for command '$CommandName'."
+            }
         }
     }
 }
@@ -49,7 +78,7 @@ Describe 'Dedicated example-backed runtime tests' {
         $result = Get-D365LcsApiToken -ClientId 'plain-text-client-id' -Username 'serviceaccount@domain.com' -Password 'TopSecretPassword' -LcsApiUri 'https://lcsapi.lcs.dynamics.com'
 
         $result | Should -BeTrue
-        Assert-MockCalled Invoke-PasswordGrant -ModuleName d365fo.tools -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-PasswordGrant -ModuleName d365fo.tools -Times 1 -Exactly -ParameterFilter {
             $Resource -eq 'https://lcsapi.lcs.dynamics.com' -and
             $ClientId -eq 'plain-text-client-id' -and
             $Username -eq 'serviceaccount@domain.com' -and
@@ -66,7 +95,7 @@ Describe 'Dedicated example-backed runtime tests' {
         $result = Get-D365LcsApiToken -ClientId 'secure-string-client-id' -Username 'serviceaccount@domain.com' -Password $securePassword -LcsApiUri 'https://lcsapi.lcs.dynamics.com'
 
         $result | Should -BeTrue
-        Assert-MockCalled Invoke-PasswordGrant -ModuleName d365fo.tools -Times 1 -Exactly -ParameterFilter {
+        Should -Invoke Invoke-PasswordGrant -ModuleName d365fo.tools -Times 1 -Exactly -ParameterFilter {
             $Resource -eq 'https://lcsapi.lcs.dynamics.com' -and
             $ClientId -eq 'secure-string-client-id' -and
             $Username -eq 'serviceaccount@domain.com' -and
@@ -76,37 +105,24 @@ Describe 'Dedicated example-backed runtime tests' {
     }
 }
 
-foreach ( $commandName in $commands) {
-    $examples = Get-Help $commandName -Examples
+Describe "Examples from <CommandName>" -ForEach $commandCases {
 
-    Describe "Examples from $commandName" {
-        $examples.Examples.Example | foreach {
-            $example = $_.Code -replace "`n.*" -replace "PS C:\\>"
+    $skippedCases = @($Cases | Where-Object { $_.Skipped })
+    $runCases = @($Cases | Where-Object { -not $_.Skipped })
 
-            if ( ($example -like "*|*" ) -or (-not ($example -match $commandName)) -or ($example -like "*).*")) {
-                It "Example - $example" -Skip { $true }
-            } elseif ($example -match '(?<=^(([^"|^'']\*(?<!\\)"[^"|^'']\*(?<!\\)"[^"|^'']\*)\*|[^"|^'']*))=') {
-                $varAssignment = ($example -split "=")[0]
+    if ($skippedCases.Count -gt 0) {
+        It "Example - <Example>" -ForEach $skippedCases -Skip { $true }
+    }
 
-                It "Example - $example" {
-                    Initialize-SeparateExampleMocks -CommandName $commandName
+    if ($runCases.Count -gt 0) {
+        It "Example - <Example>" -ForEach $runCases {
+            Initialize-SeparateExampleMocks -CommandName $CommandName
 
-                    $exampleExtended = "$example;$varAssignment"
-                    $result = Invoke-Expression $exampleExtended
+            $exampleExtended = if ($VarAssignment) { "$Example;$VarAssignment" } else { $Example }
+            $result = Invoke-Expression $exampleExtended
 
-                    $result | Should -BeTrue
-                    Assert-SeparateExampleMocks -CommandName $commandName
-                }
-            } else {
-                It "Example - $example" {
-                    Initialize-SeparateExampleMocks -CommandName $commandName
-
-                    $result = Invoke-Expression $example
-
-                    $result | Should -BeTrue
-                    Assert-SeparateExampleMocks -CommandName $commandName
-                }
-            }
+            $result | Should -BeTrue
+            Assert-SeparateExampleMocks -CommandName $CommandName
         }
     }
 }
