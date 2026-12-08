@@ -9,6 +9,7 @@ on:
   
 jobs:
   dependencies:
+    runs-on: ubuntu-latest
     steps:
       - name: PSFramework
         uses: PowershellFrameworkCollective/psframework@9b601d25f5831569ec42747be8053d6f6a50723d # version 1.9.308
