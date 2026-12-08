@@ -25,6 +25,6 @@ foreach ($item in $modules) {
     }
 }
 
-Import-Module "Pester" -MaximumVersion 4.99.99 -Force
+Import-Module "Pester" -MinimumVersion 6.0.0 -Force
 
 & "$PSScriptRoot\..\d365fo.tools\tests\pester-PSScriptAnalyzer.ps1" -TestPublic $TestPublic -TestInternal $TestInternal

@@ -3,7 +3,7 @@
 	
 	$TestInternal = $true,
 	
-	[ValidateSet('None', 'Default', 'Passed', 'Failed', 'Pending', 'Skipped', 'Inconclusive', 'Describe', 'Context', 'Summary', 'Header', 'Fails', 'All')]
+	[ValidateSet('None', 'Normal', 'Detailed', 'Diagnostic')]
 	$Show = "None",
 	
 	$Include = "*",
@@ -32,26 +32,39 @@ if ($TestPublic) {
 	Write-PSFMessage -Level Important -Message "Modules imported, proceeding with general tests"
 	$file = Get-Item "$PSScriptRoot\general\PSScriptAnalyzer.Tests.ps1"
 
-	$pesterParm = @{}
-	$pesterParm.Path = $file.FullName
-	$pesterParm.Parameters = @{CommandPath = "$PSScriptRoot\..\functions" }
-
 	Write-PSFMessage -Level Significant -Message "  Executing <c='em'>$($file.Name)</c>"
 	$TestOuputFile = Join-Path "$PSScriptRoot\..\..\TestResults" "TEST-$($file.BaseName).xml"
-	$results = Invoke-Pester -Script $pesterParm -Show $Show -PassThru -OutputFile $TestOuputFile -OutputFormat NUnitXml
+
+	# -Script took a hashtable with Parameters to pass arguments to the test file. Pester 5
+	# replaced that with a container, and Pester 6 removed -Script.
+	$configuration = New-PesterConfiguration
+	$configuration.Run.Container = New-PesterContainer -Path $file.FullName -Data @{ CommandPath = "$PSScriptRoot\..\functions" }
+	$configuration.Run.PassThru = $true
+	$configuration.Output.Verbosity = $Show
+	$configuration.TestResult.Enabled = $true
+	$configuration.TestResult.OutputPath = $TestOuputFile
+	$configuration.TestResult.OutputFormat = 'NUnitXml'
+
+	$results = Invoke-Pester -Configuration $configuration
 	foreach ($result in $results) {
 		$totalRun += $result.TotalCount
-		$totalFailed += $result.FailedCount
-		$result.TestResult | Where-Object { -not $_.Passed } | ForEach-Object {
-			$name = $_.Name
+		# FailedCount counts tests that ran and failed. A test file that does not parse, and a
+		# BeforeAll or AfterAll that throws, leave it at 0, so the block and container counts have
+		# to be in the gate as well or a suite that never ran reports no failures.
+		$totalFailed += $result.FailedCount + $result.FailedBlocksCount + $result.FailedContainersCount
+		$result.Tests | Where-Object { $_.Result -ne 'Passed' } | ForEach-Object {
+			$blockPath = @()
+			$block = $_.Block
+			while ($block -and $block.Parent) { $blockPath = @($block.ExpandedName) + $blockPath; $block = $block.Parent }
+
 			$testresults += [pscustomobject]@{
-				Describe = $_.Describe
-				Context  = $_.Context
-				Name     = "It $name"
+				Describe = $blockPath | Select-Object -First 1
+				Context  = ($blockPath | Select-Object -Skip 1) -join ' > '
+				Name     = "It $($_.ExpandedName)"
 				Result   = $_.Result
-				Message  = $_.FailureMessage
+				Message  = ($_.ErrorRecord | Select-Object -First 1).Exception.Message
 			}
-		}
+	}
 	}
 }
 
@@ -62,26 +75,39 @@ if ($TestInternal) {
 	Write-PSFMessage -Level Important -Message "Modules imported, proceeding with general tests"
 	$file = Get-Item "$PSScriptRoot\general\PSScriptAnalyzer.Tests.ps1"
 
-	$pesterParm = @{}
-	$pesterParm.Path = $file.FullName
-	$pesterParm.Parameters = @{CommandPath = "$PSScriptRoot\..\internal\functions" }
-
 	Write-PSFMessage -Level Significant -Message "  Executing <c='em'>$($file.Name)</c>"
 	$TestOuputFile = Join-Path "$PSScriptRoot\..\..\TestResults" "TEST-$($file.BaseName).xml"
-	$results = Invoke-Pester -Script $pesterParm -Show $Show -PassThru -OutputFile $TestOuputFile -OutputFormat NUnitXml
+
+	# -Script took a hashtable with Parameters to pass arguments to the test file. Pester 5
+	# replaced that with a container, and Pester 6 removed -Script.
+	$configuration = New-PesterConfiguration
+	$configuration.Run.Container = New-PesterContainer -Path $file.FullName -Data @{ CommandPath = "$PSScriptRoot\..\internal\functions" }
+	$configuration.Run.PassThru = $true
+	$configuration.Output.Verbosity = $Show
+	$configuration.TestResult.Enabled = $true
+	$configuration.TestResult.OutputPath = $TestOuputFile
+	$configuration.TestResult.OutputFormat = 'NUnitXml'
+
+	$results = Invoke-Pester -Configuration $configuration
 	foreach ($result in $results) {
 		$totalRun += $result.TotalCount
-		$totalFailed += $result.FailedCount
-		$result.TestResult | Where-Object { -not $_.Passed } | ForEach-Object {
-			$name = $_.Name
+		# FailedCount counts tests that ran and failed. A test file that does not parse, and a
+		# BeforeAll or AfterAll that throws, leave it at 0, so the block and container counts have
+		# to be in the gate as well or a suite that never ran reports no failures.
+		$totalFailed += $result.FailedCount + $result.FailedBlocksCount + $result.FailedContainersCount
+		$result.Tests | Where-Object { $_.Result -ne 'Passed' } | ForEach-Object {
+			$blockPath = @()
+			$block = $_.Block
+			while ($block -and $block.Parent) { $blockPath = @($block.ExpandedName) + $blockPath; $block = $block.Parent }
+
 			$testresults += [pscustomobject]@{
-				Describe = $_.Describe
-				Context  = $_.Context
-				Name     = "It $name"
+				Describe = $blockPath | Select-Object -First 1
+				Context  = ($blockPath | Select-Object -Skip 1) -join ' > '
+				Name     = "It $($_.ExpandedName)"
 				Result   = $_.Result
-				Message  = $_.FailureMessage
+				Message  = ($_.ErrorRecord | Select-Object -First 1).Exception.Message
 			}
-		}
+	}
 	}
 }
 #endregion Run Internal PSScriptAnalyzer Tests
