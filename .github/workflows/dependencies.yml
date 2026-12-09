@@ -9,6 +9,9 @@ on:
   
 jobs:
   dependencies:
+    # This job only documents dependencies for the dependency graph.
+    # The referenced repositories are not GitHub Actions, so the job must never execute.
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: PSFramework
