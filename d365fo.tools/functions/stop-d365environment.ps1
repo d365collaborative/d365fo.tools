@@ -21,7 +21,9 @@
         
     .PARAMETER Aos
         Stop the Aos (iis) service
-        
+
+        Stops the W3SVC and the Windows Process Activation Service (WAS), so the IIS worker processes (w3wp.exe) are stopped as well
+
     .PARAMETER Batch
         Stop the batch service
         
@@ -36,7 +38,11 @@
         
     .PARAMETER Kill
         Instructs the cmdlet to kill the service(s) that you want to stop
-        
+
+        For the Aos, the IIS worker processes (w3wp.exe) are killed, instead of the shared IIS service host process
+
+        Kill only works against the local machine
+
     .PARAMETER ShowOriginalProgress
         Instruct the cmdlet to show the standard output in the console
         
@@ -141,19 +147,40 @@ function Stop-D365Environment {
 
     $Services = Get-ServiceList @Params
     
-    $Results = foreach ($server in $ComputerName) {
+    $stopAos = $All -or $Aos
+    $errs = @()
+
+    foreach ($server in $ComputerName) {
         Write-PSFMessage -Level Verbose -Message "Working against: $server - stopping services"
 
         if (-not $Kill) {
-            Get-Service -ComputerName $server -Name $Services -ErrorAction SilentlyContinue | Stop-Service -Force -ErrorAction SilentlyContinue -WarningAction $warningActionValue
+            Get-Service -ComputerName $server -Name $Services -ErrorAction SilentlyContinue | Stop-Service -Force -ErrorAction SilentlyContinue -ErrorVariable +errs -WarningAction $warningActionValue
         }
         else {
+            # shortcut: kill only works against the local machine (Get-CimInstance / Stop-Process have no remote target here)
             Get-Service -ComputerName $server -Name $Services -ErrorAction SilentlyContinue | ForEach-Object {
-                $service = Get-CimInstance -ClassName "win32_service" -Filter "Name = '$($_.Name)'"
+                # w3svc shares its svchost with WAS and others - the worker processes are killed below instead
+                if ($_.Name -eq "w3svc") { return }
 
-                Stop-Process -Id "$($service.ProcessId)" -Force -ErrorAction SilentlyContinue -WarningAction $warningActionValue
+                $service = Get-CimInstance -ClassName "win32_service" -Filter "Name = '$($_.Name)'"
+                if ($service.ProcessId -eq 0) { return }
+
+                Stop-Process -Id $service.ProcessId -Force -ErrorAction SilentlyContinue -ErrorVariable +errs -WarningAction $warningActionValue
+            }
+
+            if ($stopAos) {
+                Get-Process -Name "w3wp" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue -ErrorVariable +errs -WarningAction $warningActionValue
             }
         }
+
+        if ($stopAos) {
+            # WAS owns the worker processes and is kept alive by the net.tcp / net.pipe activators, -Force stops them and W3SVC with it
+            Get-Service -ComputerName $server -Name "WAS" -ErrorAction SilentlyContinue | Stop-Service -Force -ErrorAction SilentlyContinue -ErrorVariable +errs -WarningAction $warningActionValue
+        }
+    }
+
+    foreach ($err in $errs) {
+        Write-PSFMessage -Level Warning -Message "Failed while stopping: $($err.Exception.Message)" -ErrorRecord $err
     }
 
     $Results = foreach ($server in $ComputerName) {
